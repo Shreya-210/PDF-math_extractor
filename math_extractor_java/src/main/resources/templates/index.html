@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MathExtract — PDF Math Expression Extractor</title>
+
+  <!-- MathJax 3 — renders LaTeX in the browser -->
+  <script>
+    window.MathJax = {
+      tex: { inlineMath:[["$","$"],["\\(","\\)"]], displayMath:[["$$","$$"],["\\[","\\]"]] },
+      svg: { fontCache:"global" },
+      startup: { typeset:false }
+    };
+  </script>
+  <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;800&family=DM+Mono:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg:       #0b0c10;
+      --surface:  #13151c;
+      --surface2: #1c1f2b;
+      --border:   #2a2e3f;
+      --accent:   #7df9c2;
+      --accent2:  #f97dda;
+      --text:     #e8eaf2;
+      --muted:    #6b7090;
+      --card-bg:  #161926;
+      --radius:   14px;
+      --fh:       "Syne", sans-serif;
+      --fm:       "DM Mono", monospace;
+    }
+    *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+    body {
+      background:var(--bg); color:var(--text);
+      font-family:var(--fm); font-size:15px;
+      min-height:100vh; overflow-x:hidden;
+    }
+    body::before {
+      content:""; position:fixed; inset:0;
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+      pointer-events:none; z-index:0; opacity:.45;
+    }
+    .glow-blob { position:fixed; border-radius:50%; filter:blur(90px); opacity:.12; pointer-events:none; z-index:0; }
+    .glow-blob.g1 { width:500px;height:500px;background:var(--accent);  top:-120px;left:-100px; }
+    .glow-blob.g2 { width:400px;height:400px;background:var(--accent2); bottom:-80px;right:-80px; }
+
+    .wrap { position:relative; z-index:1; max-width:900px; margin:0 auto; padding:48px 24px 80px; }
+
+    /* Header */
+    header { text-align:center; margin-bottom:52px; }
+    .logo-row { display:flex; align-items:center; justify-content:center; gap:12px; margin-bottom:18px; }
+    .logo-icon { width:44px; height:44px; background:linear-gradient(135deg,var(--accent),var(--accent2)); border-radius:10px; display:grid; place-items:center; font-size:22px; }
+    h1 { font-family:var(--fh); font-size:clamp(2rem,5vw,3rem); font-weight:800; letter-spacing:-.03em;
+         background:linear-gradient(90deg,var(--accent),var(--accent2)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; }
+    .tagline { color:var(--muted); font-size:13px; letter-spacing:.12em; text-transform:uppercase; }
+
+    /* Upload zone */
+    #drop-zone {
+      border:2px dashed var(--border); border-radius:var(--radius);
+      background:var(--surface); padding:56px 32px;
+      text-align:center; cursor:pointer;
+      transition:border-color .25s, background .25s, transform .2s;
+      position:relative; overflow:hidden;
+    }
+    #drop-zone::after { content:""; position:absolute; inset:0;
+      background:linear-gradient(120deg,transparent 30%,rgba(125,249,194,.06) 50%,transparent 70%);
+      transform:translateX(-100%); transition:transform .6s; }
+    #drop-zone:hover::after { transform:translateX(100%); }
+    #drop-zone:hover, #drop-zone.drag-over { border-color:var(--accent); background:var(--surface2); transform:translateY(-2px); }
+    #drop-zone .dz-icon  { font-size:48px; margin-bottom:14px; display:block; }
+    #drop-zone .dz-title { font-family:var(--fh); font-size:1.2rem; font-weight:600; color:var(--text); margin-bottom:6px; }
+    #drop-zone .dz-sub   { color:var(--muted); font-size:13px; }
+    #drop-zone .dz-limit { color:var(--muted); font-size:11px; margin-top:10px; }
+    #file-input { display:none; }
+
+    /* File badge */
+    #file-badge { display:none; align-items:center; gap:10px; background:var(--surface2); border:1px solid var(--border); border-radius:8px; padding:12px 16px; margin-top:16px; font-size:13px; }
+    #file-badge.show { display:flex; }
+    #file-badge .badge-name   { flex:1; font-weight:500; }
+    #file-badge .badge-size   { color:var(--muted); }
+    #file-badge .badge-remove { background:none; border:none; cursor:pointer; color:var(--muted); font-size:16px; padding:2px 6px; border-radius:4px; transition:color .2s; }
+    #file-badge .badge-remove:hover { color:var(--accent2); }
+
+    /* Button */
+    #extract-btn {
+      display:block; width:100%; margin-top:20px; padding:16px 0;
+      background:linear-gradient(90deg,var(--accent),#4ae8a8);
+      color:#0b0c10; font-family:var(--fh); font-size:1rem; font-weight:700;
+      letter-spacing:.04em; border:none; border-radius:var(--radius);
+      cursor:pointer; transition:opacity .2s, transform .15s, box-shadow .2s;
+    }
+    #extract-btn:hover:not(:disabled) { opacity:.9; transform:translateY(-1px); box-shadow:0 6px 24px rgba(125,249,194,.25); }
+    #extract-btn:disabled { opacity:.45; cursor:not-allowed; transform:none; }
+
+    /* Status bar */
+    #status-bar { display:none; align-items:center; gap:12px; margin-top:24px; padding:14px 18px;
+                  background:var(--surface); border:1px solid var(--border); border-radius:10px; font-size:13px; }
+    #status-bar.show    { display:flex; }
+    #status-bar.error   { border-color:var(--accent2); color:var(--accent2); }
+    #status-bar.success { border-color:var(--accent);  color:var(--accent); }
+    .spinner { width:18px; height:18px; border:2px solid var(--border); border-top-color:var(--accent);
+               border-radius:50%; animation:spin .7s linear infinite; flex-shrink:0; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+
+    /* Stats */
+    #stats { display:none; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:32px; }
+    #stats.show { display:grid; }
+    .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:18px 20px; text-align:center; }
+    .stat-card .num { font-family:var(--fh); font-size:2rem; font-weight:800;
+                      background:linear-gradient(90deg,var(--accent),var(--accent2));
+                      -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; }
+    .stat-card .label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; margin-top:4px; }
+
+    /* Results */
+    #results { margin-top:40px; }
+    #results h2 { font-family:var(--fh); font-size:1.3rem; font-weight:700; color:var(--text); margin-bottom:20px; display:flex; align-items:center; gap:8px; }
+    #results h2 .count-pill { font-size:12px; font-family:var(--fm); background:var(--surface2); border:1px solid var(--border); color:var(--accent); border-radius:20px; padding:2px 10px; }
+
+    /* Expression cards */
+    .expr-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:16px; }
+    .expr-card {
+      background:var(--card-bg); border:1px solid var(--border); border-radius:var(--radius);
+      padding:20px; transition:border-color .2s, transform .2s, box-shadow .2s;
+      animation:fadeUp .4s ease both; position:relative; overflow:hidden;
+    }
+    .expr-card::before { content:""; position:absolute; left:0;top:0;bottom:0;width:3px; background:linear-gradient(180deg,var(--accent),var(--accent2)); }
+    .expr-card:hover { border-color:var(--accent); transform:translateY(-3px); box-shadow:0 8px 32px rgba(125,249,194,.1); }
+    @keyframes fadeUp { from{opacity:0;transform:translateY(18px)} to{opacity:1;transform:translateY(0)} }
+    .card-index  { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.1em; margin-bottom:10px; }
+    .card-latex  { font-size:1.1rem; min-height:42px; display:flex; align-items:center; justify-content:center; padding:8px 0; }
+    .card-raw    { margin-top:12px; padding:10px 12px; background:var(--surface2); border-radius:6px;
+                   font-family:var(--fm); font-size:11px; color:var(--muted); word-break:break-all; line-height:1.6; }
+    .card-raw span { color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.08em; display:block; margin-bottom:3px; }
+    .copy-btn { position:absolute; top:12px; right:12px; background:var(--surface2); border:1px solid var(--border);
+                color:var(--muted); font-size:11px; font-family:var(--fm); padding:4px 9px; border-radius:5px;
+                cursor:pointer; transition:all .2s; }
+    .copy-btn:hover { border-color:var(--accent); color:var(--accent); }
+    .copy-btn.copied { border-color:var(--accent); color:var(--accent); }
+
+    /* Empty state */
+    .empty-state { text-align:center; padding:48px 32px; background:var(--surface); border:1px dashed var(--border); border-radius:var(--radius); color:var(--muted); }
+    .empty-state .es-icon { font-size:40px; margin-bottom:12px; display:block; }
+
+    /* Raw preview */
+    #raw-preview { display:none; margin-top:24px; }
+    #raw-preview.show { display:block; }
+    #raw-preview summary { cursor:pointer; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.1em; list-style:none; display:flex; align-items:center; gap:6px; padding:10px 0; border-top:1px solid var(--border); }
+    #raw-preview summary::-webkit-details-marker { display:none; }
+    #raw-preview pre { margin-top:10px; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px 16px; font-size:11px; line-height:1.7; color:var(--muted); overflow-x:auto; white-space:pre-wrap; word-break:break-word; }
+
+    /* Footer */
+    footer { text-align:center; margin-top:64px; color:var(--muted); font-size:11px; border-top:1px solid var(--border); padding-top:24px; letter-spacing:.05em; }
+    footer a { color:var(--accent); text-decoration:none; }
+
+    /* Java badge */
+    .java-badge { display:inline-flex; align-items:center; gap:6px; background:var(--surface2); border:1px solid var(--border); border-radius:20px; padding:4px 12px; font-size:11px; color:var(--muted); margin-top:10px; }
+    .java-badge strong { color:var(--accent); }
+
+    @media(max-width:600px) {
+      .expr-grid { grid-template-columns:1fr; }
+      #stats { grid-template-columns:repeat(2,1fr); }
+      #stats .stat-card:last-child { grid-column:1/-1; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="glow-blob g1"></div>
+<div class="glow-blob g2"></div>
+
+<div class="wrap">
+
+  <header>
+    <div class="logo-row">
+      <div class="logo-icon">∑</div>
+      <h1>MathExtract</h1>
+    </div>
+    <p class="tagline">PDF → LaTeX Math Expression Extractor</p>
+    <div class="java-badge">⚙️ Powered by <strong>Spring Boot + Apache PDFBox</strong></div>
+  </header>
+
+  <section>
+    <div id="drop-zone" role="button" tabindex="0">
+      <span class="dz-icon">📄</span>
+      <p class="dz-title">Drop your PDF here</p>
+      <p class="dz-sub">or click to browse files</p>
+      <p class="dz-limit">Maximum file size: 20 MB</p>
+    </div>
+    <input type="file" id="file-input" accept=".pdf" />
+
+    <div id="file-badge">
+      <span style="font-size:18px">📎</span>
+      <span class="badge-name" id="badge-name">—</span>
+      <span class="badge-size" id="badge-size"></span>
+      <button class="badge-remove" id="badge-remove">✕</button>
+    </div>
+
+    <button id="extract-btn" disabled>Extract Math Expressions</button>
+
+    <div id="status-bar" role="status" aria-live="polite">
+      <div class="spinner" id="status-spinner"></div>
+      <span id="status-msg">Processing…</span>
+    </div>
+  </section>
+
+  <div id="stats">
+    <div class="stat-card"><div class="num" id="st-pages">—</div><div class="label">Pages</div></div>
+    <div class="stat-card"><div class="num" id="st-expr">—</div><div class="label">Expressions</div></div>
+    <div class="stat-card"><div class="num" id="st-chars">—</div><div class="label">Chars extracted</div></div>
+  </div>
+
+  <section id="results"></section>
+
+  <details id="raw-preview">
+    <summary>▸ Raw text preview (first 500 chars)</summary>
+    <pre id="raw-text"></pre>
+  </details>
+
+  <footer>
+    Built with
+    <a href="https://spring.io/projects/spring-boot" target="_blank">Spring Boot 3</a>,
+    <a href="https://pdfbox.apache.org" target="_blank">Apache PDFBox</a> &amp;
+    <a href="https://www.mathjax.org" target="_blank">MathJax 3</a>
+  </footer>
+
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════════════════════
+   MathExtract – Frontend JavaScript  (Spring Boot edition)
+   Backend base URL: same origin on port 8080
+══════════════════════════════════════════════════════════════════ */
+
+const BACKEND = "";   // same-origin; change to "http://localhost:8080" if needed
+
+const dropZone    = document.getElementById("drop-zone");
+const fileInput   = document.getElementById("file-input");
+const fileBadge   = document.getElementById("file-badge");
+const badgeName   = document.getElementById("badge-name");
+const badgeSize   = document.getElementById("badge-size");
+const badgeRemove = document.getElementById("badge-remove");
+const extractBtn  = document.getElementById("extract-btn");
+const statusBar   = document.getElementById("status-bar");
+const statusMsg   = document.getElementById("status-msg");
+const statusSpin  = document.getElementById("status-spinner");
+const stats       = document.getElementById("stats");
+const results     = document.getElementById("results");
+const rawPreview  = document.getElementById("raw-preview");
+const rawText     = document.getElementById("raw-text");
+
+let selectedFile = null;
+
+const fmt      = n => n.toLocaleString();
+const fmtBytes = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b/1024).toFixed(1)} KB` : `${(b/1048576).toFixed(2)} MB`;
+
+function setStatus(msg, type = "loading") {
+  statusBar.className = "show " + (type === "loading" ? "" : type);
+  statusMsg.textContent = msg;
+  statusSpin.style.display = type === "loading" ? "block" : "none";
+}
+function clearStatus() { statusBar.className = ""; }
+
+function selectFile(file) {
+  if (!file || file.type !== "application/pdf") { setStatus("❌  Please select a valid PDF file.", "error"); return; }
+  selectedFile = file;
+  badgeName.textContent = file.name;
+  badgeSize.textContent = fmtBytes(file.size);
+  fileBadge.classList.add("show");
+  extractBtn.disabled = false;
+  clearStatus();
+  results.innerHTML = "";
+  stats.classList.remove("show");
+  rawPreview.classList.remove("show");
+}
+function clearFile() {
+  selectedFile = null; fileInput.value = "";
+  fileBadge.classList.remove("show"); extractBtn.disabled = true;
+  clearStatus(); results.innerHTML = "";
+  stats.classList.remove("show"); rawPreview.classList.remove("show");
+}
+
+dropZone.addEventListener("click",    () => fileInput.click());
+dropZone.addEventListener("keydown",  e => { if (e.key==="Enter"||e.key===" ") fileInput.click(); });
+fileInput.addEventListener("change",  () => selectFile(fileInput.files[0]));
+badgeRemove.addEventListener("click", clearFile);
+
+["dragenter","dragover"].forEach(ev => dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.add("drag-over"); }));
+["dragleave","drop"].forEach(ev     => dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.remove("drag-over"); }));
+dropZone.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if(f) selectFile(f); });
+
+extractBtn.addEventListener("click", async () => {
+  if (!selectedFile) return;
+  extractBtn.disabled = true;
+  setStatus("Uploading and processing PDF…", "loading");
+  results.innerHTML = ""; stats.classList.remove("show"); rawPreview.classList.remove("show");
+
+  const form = new FormData();
+  form.append("file", selectedFile);
+
+  try {
+    const res  = await fetch(`${BACKEND}/upload`, { method:"POST", body:form });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || "Unknown server error");
+    renderStats(data);
+    renderExpressions(data.expressions);
+    if (data.rawPreview) { rawText.textContent = data.rawPreview; rawPreview.classList.add("show"); }
+    setStatus(`✓ Extraction complete — ${data.mathCount} expression(s) found`, "success");
+  } catch(err) {
+    console.error(err);
+    setStatus(`❌ ${err.message}`, "error");
+  } finally {
+    extractBtn.disabled = false;
+  }
+});
+
+function renderStats(data) {
+  document.getElementById("st-pages").textContent = fmt(data.totalPages  || 0);
+  document.getElementById("st-expr" ).textContent = fmt(data.mathCount   || 0);
+  document.getElementById("st-chars").textContent = fmt(data.totalChars  || 0);
+  stats.classList.add("show");
+}
+
+function renderExpressions(expressions) {
+  if (!expressions || expressions.length === 0) {
+    results.innerHTML = `<div class="empty-state"><span class="es-icon">🔎</span><strong>No math expressions detected</strong><p style="margin-top:8px;font-size:13px">Try a PDF with equations, formulas, or symbols.</p></div>`;
+    return;
+  }
+  const grid = document.createElement("div");
+  grid.className = "expr-grid";
+  expressions.forEach((expr, i) => {
+    const card = document.createElement("div");
+    card.className = "expr-card";
+    card.style.animationDelay = `${i * 55}ms`;
+    card.innerHTML = `
+      <button class="copy-btn" data-latex="${esc(expr.latex)}" title="Copy LaTeX">copy</button>
+      <div class="card-index">Expression #${i+1}</div>
+      <div class="card-latex">${esc(expr.display)}</div>
+      <div class="card-raw"><span>Raw text</span>${esc(expr.raw)}</div>`;
+    grid.appendChild(card);
+  });
+  results.innerHTML = "";
+  const h2 = document.createElement("h2");
+  h2.innerHTML = `Extracted Expressions <span class="count-pill">${expressions.length}</span>`;
+  results.appendChild(h2);
+  results.appendChild(grid);
+
+  grid.querySelectorAll(".copy-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.latex);
+        btn.textContent = "✓ copied"; btn.classList.add("copied");
+        setTimeout(()=>{ btn.textContent="copy"; btn.classList.remove("copied"); }, 1800);
+      } catch {}
+    });
+  });
+
+  if (window.MathJax && MathJax.typesetPromise) MathJax.typesetPromise([results]).catch(console.warn);
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+</script>
+</body>
+</html>
